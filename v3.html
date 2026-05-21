@@ -1,0 +1,393 @@
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&display=swap" rel="stylesheet">
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+
+    <style>
+        :root {
+            --pink: #e63946;
+            --pink-soft: #ff5b6a;
+            --pink-glow: rgba(230, 57, 70, 0.55);
+            --panel-bg: #1a0a1f;
+            --panel-bg-2: #0e0512;
+            --grid: rgba(255, 255, 255, 0.06);
+            --grid-strong: rgba(255, 255, 255, 0.10);
+            --text: #f4eef4;
+            --text-dim: #8a7f8f;
+        }
+
+        html, body {
+            margin: 0;
+            background: transparent;
+            overflow: hidden;
+            font-family: "Inter", system-ui, sans-serif;
+            color: var(--text);
+            user-select: none;
+        }
+
+        body {
+            padding: 30px 0 0 30px;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(0.92); filter: drop-shadow(0 0 4px var(--pink-glow)); }
+            30%      { transform: scale(1.10); filter: drop-shadow(0 0 12px var(--pink-glow)); }
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translate(0, 0) rotate(0); }
+            10% { transform: translate(calc(var(--shake) * -1), calc(var(--shake) * 0.4)) rotate(calc(var(--shake-rot) * -1)); }
+            25% { transform: translate(var(--shake), calc(var(--shake) * -0.6)) rotate(var(--shake-rot)); }
+            40% { transform: translate(calc(var(--shake) * -0.7), var(--shake)) rotate(calc(var(--shake-rot) * -0.5)); }
+            55% { transform: translate(var(--shake), calc(var(--shake) * -0.3)) rotate(var(--shake-rot)); }
+            70% { transform: translate(calc(var(--shake) * -0.4), calc(var(--shake) * 0.7)) rotate(0); }
+            85% { transform: translate(calc(var(--shake) * 0.6), calc(var(--shake) * -0.4)) rotate(calc(var(--shake-rot) * -0.5)); }
+        }
+
+        #panel {
+            position: relative;
+            width: 188px;
+            padding: 10px 12px 8px;
+            background: linear-gradient(160deg, var(--panel-bg) 0%, var(--panel-bg-2) 100%);
+            border-radius: 14px;
+            box-shadow:
+                0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+                0 0 14px rgba(230, 57, 70, 0.20),
+                0 0 28px rgba(230, 57, 70, 0.10);
+            overflow: hidden;
+            --shake: 0px;
+            --shake-rot: 0deg;
+            animation: shake var(--shake-dur, 0.4s) infinite;
+        }
+
+        #panel::before {
+            content: "";
+            position: absolute;
+            inset: -2px;
+            border-radius: 14px;
+            pointer-events: none;
+            background:
+                radial-gradient(ellipse 60% 40% at 50% 0%, rgba(230, 57, 70, 0.18), transparent 70%),
+                radial-gradient(ellipse 80% 30% at 50% 100%, rgba(230, 57, 70, 0.22), transparent 70%);
+            mix-blend-mode: screen;
+        }
+
+        #header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 2px 4px 8px;
+            position: relative;
+            z-index: 1;
+        }
+
+        .stat {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
+        #heart {
+            width: 20px;
+            height: 20px;
+            color: #e63946;
+            filter: drop-shadow(0 0 4px rgba(230, 57, 70, 0.6));
+            animation: pulse var(--pulse-speed, 1s) infinite ease-in-out;
+            transform-origin: center;
+        }
+
+        .num {
+            font-weight: 800;
+            font-size: 22px;
+            line-height: 22px;
+            letter-spacing: -0.5px;
+            color: var(--text);
+        }
+
+        .peak-label {
+            font-weight: 500;
+            font-size: 11px;
+            color: var(--text-dim);
+            margin-right: 4px;
+        }
+
+        #divider {
+            width: 1px;
+            height: 22px;
+            background: rgba(255, 255, 255, 0.10);
+        }
+
+        #chartWrap {
+            position: relative;
+            height: 80px;
+            padding: 2px 0 2px 22px;
+        }
+
+        canvas#chart {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #yAxis {
+            position: absolute;
+            left: 0; top: 0; bottom: 2px;
+            width: 20px;
+            display: flex;
+            flex-direction: column-reverse;
+            justify-content: space-between;
+            font-size: 9px;
+            color: var(--text-dim);
+            font-weight: 500;
+            padding: 1px 0;
+        }
+
+        #danger #panel {
+            box-shadow:
+                0 0 0 1px rgba(255, 255, 255, 0.04) inset,
+                0 0 16px rgba(230, 57, 70, 0.40),
+                0 0 32px rgba(230, 57, 70, 0.22);
+        }
+    </style>
+</head>
+
+<body>
+    <div id="panel">
+        <div id="header">
+            <div class="stat">
+                <svg id="heart" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+                    <path fill="currentColor"
+                          d="M16 28 C 6 20, 2 14, 4 9 C 6 4, 12 4, 16 9 C 20 4, 26 4, 28 9 C 30 14, 26 20, 16 28 Z"/>
+                </svg>
+                <span class="num" id="bpmValue">--</span>
+            </div>
+            <div id="divider"></div>
+            <div class="stat">
+                <span class="peak-label">Peak</span>
+                <span class="num" id="peakValue">--</span>
+            </div>
+        </div>
+        <div id="chartWrap">
+            <div id="yAxis">
+                <span>70</span><span>80</span><span>90</span><span>100</span><span>110</span><span>120</span>
+            </div>
+            <canvas id="chart" width="720" height="280"></canvas>
+        </div>
+    </div>
+
+<script>
+    const ABLY_KEY = "ZlZEQw.AZIzNg:yRHxSCcPr550723xX-K1Nltmp2vLLJX4gWHz_kb_TIc";
+    const ABLY_CHANNEL = "heart";
+    const ABLY_EVENT = "beat";
+
+    const HISTORY_MAX = 120;        // 120 × 2s = 240s window
+    const SAMPLE_MS = 2000;
+    const history = [];
+
+    const cvs = document.getElementById("chart");
+    const ctx = cvs.getContext("2d");
+    const $bpm = $("#bpmValue");
+    const $peak = $("#peakValue");
+    const root = document.documentElement;
+
+    let currentBpm = 0;
+    let peakBpm = 0;
+
+    // y-axis range (fixed labels 70..120, but auto-extend if data goes outside)
+    let yMin = 70, yMax = 120;
+
+    function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+    function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = cvs.getBoundingClientRect();
+        cvs.width = rect.width * dpr;
+        cvs.height = rect.height * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", () => { resize(); drawChart(); });
+
+    function updateYRange() {
+        let lo = 70, hi = 120;
+        for (const p of history) { if (p.bpm < lo) lo = p.bpm; if (p.bpm > hi) hi = p.bpm; }
+        // pad
+        lo = Math.floor((lo - 5) / 10) * 10;
+        hi = Math.ceil((hi + 5) / 10) * 10;
+        if (hi - lo < 50) hi = lo + 50;
+        if (lo !== yMin || hi !== yMax) {
+            yMin = lo; yMax = hi;
+            renderYAxis();
+        }
+    }
+
+    function renderYAxis() {
+        const ax = document.getElementById("yAxis");
+        const step = (yMax - yMin) / 5;
+        const labels = [];
+        for (let i = 0; i <= 5; i++) labels.push(Math.round(yMin + step * i));
+        ax.innerHTML = labels.map(v => `<span>${v}</span>`).join("");
+    }
+
+    function drawChart() {
+        const w = cvs.getBoundingClientRect().width;
+        const h = cvs.getBoundingClientRect().height;
+        ctx.clearRect(0, 0, w, h);
+
+        // grid
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const cols = 12;
+        for (let i = 0; i <= cols; i++) {
+            const x = (i / cols) * w + 0.5;
+            ctx.moveTo(x, 0); ctx.lineTo(x, h);
+        }
+        const rows = 5;
+        for (let i = 0; i <= rows; i++) {
+            const y = (i / rows) * h + 0.5;
+            ctx.moveTo(0, y); ctx.lineTo(w, y);
+        }
+        ctx.stroke();
+
+        if (history.length < 2) return;
+
+        // reserve right margin so end-of-line heart marker isn't clipped
+        const rightPad = 11;
+        const drawW = w - rightPad;
+        const yOf = bpm => h - ((bpm - yMin) / (yMax - yMin)) * h;
+        const n = history.length;
+        const step = drawW / (HISTORY_MAX - 1);
+
+        // build smoothed path
+        const pts = history.map((p, i) => ({
+            x: (HISTORY_MAX - n + i) * step,
+            y: yOf(p.bpm)
+        }));
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 0; i < pts.length - 1; i++) {
+            const xc = (pts[i].x + pts[i + 1].x) / 2;
+            const yc = (pts[i].y + pts[i + 1].y) / 2;
+            ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x, last.y);
+
+        // glow stroke
+        ctx.strokeStyle = "#e63946";
+        ctx.lineWidth = 2.4;
+        ctx.shadowColor = "rgba(230, 57, 70, 0.85)";
+        ctx.shadowBlur = 12;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // end-of-line heart marker
+        drawHeartMarker(last.x, last.y);
+    }
+
+    function drawHeartMarker(x, y) {
+        // circle bg
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = "#e63946";
+        ctx.shadowColor = "rgba(230, 57, 70, 0.9)";
+        ctx.shadowBlur = 14;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // tiny heart inside (white)
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(0.32, 0.32);
+        ctx.translate(-16, -16);
+        ctx.beginPath();
+        ctx.moveTo(16, 28);
+        ctx.bezierCurveTo(6, 20, 2, 14, 4, 9);
+        ctx.bezierCurveTo(6, 4, 12, 4, 16, 9);
+        ctx.bezierCurveTo(20, 4, 26, 4, 28, 9);
+        ctx.bezierCurveTo(30, 14, 26, 20, 16, 28);
+        ctx.closePath();
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.restore();
+    }
+
+    function applyVisuals(rate) {
+        if (rate <= 0) {
+            $bpm.text("--").css("color", "");
+            root.style.setProperty("--pulse-speed", "1s");
+            return;
+        }
+        $bpm.text(rate);
+        root.style.setProperty("--pulse-speed", clamp(60 / rate, 0.28, 1.4) + "s");
+        document.body.classList.toggle("danger", rate >= 150);
+
+        // shake: starts at 85, full at 160
+        const s = clamp((rate - 85) / (160 - 85), 0, 1);
+        const panel = document.getElementById("panel");
+        const shakePx = (s * 1.6).toFixed(2);     // 0 → 1.6px amplitude
+        const shakeRot = (s * 0.5).toFixed(2);    // 0 → 0.5deg
+        const shakeDur = (0.7 - s * 0.35).toFixed(2); // slow → fast
+        panel.style.setProperty("--shake", shakePx + "px");
+        panel.style.setProperty("--shake-rot", shakeRot + "deg");
+        panel.style.setProperty("--shake-dur", shakeDur + "s");
+
+        // color shift: white at ≤70, full red at ≥120
+        const t = clamp((rate - 70) / (120 - 70), 0, 1);
+        const r = 244, g = 238, b = 244;          // base white-ish from --text
+        const tr = 230, tg = 57, tb = 70;          // target red
+        const rr = Math.round(r + (tr - r) * t);
+        const rg = Math.round(g + (tg - g) * t);
+        const rb = Math.round(b + (tb - b) * t);
+        const glow = t > 0.05
+            ? `0 0 ${(t * 12).toFixed(1)}px rgba(230, 57, 70, ${(t * 0.8).toFixed(2)})`
+            : "none";
+        $bpm.css({ color: `rgb(${rr}, ${rg}, ${rb})`, "text-shadow": glow });
+
+        if (rate > peakBpm) {
+            peakBpm = rate;
+            $peak.text(peakBpm);
+        }
+    }
+
+    function pushSample() {
+        if (currentBpm <= 0) return;
+        history.push({ t: Date.now(), bpm: currentBpm });
+        if (history.length > HISTORY_MAX) history.shift();
+        updateYRange();
+        drawChart();
+    }
+
+    let sampleTimer = setInterval(pushSample, SAMPLE_MS);
+
+    function updateHeartRate(data) {
+        const rate = parseInt(data);
+        if (isNaN(rate) || rate <= 0) { currentBpm = 0; applyVisuals(0); return; }
+        currentBpm = rate;
+        applyVisuals(rate);
+        // immediate sample on WS event; restart timer so next keep-alive = 2s from now
+        pushSample();
+        clearInterval(sampleTimer);
+        sampleTimer = setInterval(pushSample, SAMPLE_MS);
+    }
+
+    resize();
+    renderYAxis();
+    drawChart();
+
+    const ably = new Ably.Realtime(ABLY_KEY);
+    const channel = ably.channels.get(ABLY_CHANNEL);
+    channel.subscribe(ABLY_EVENT, function (message) {
+        updateHeartRate(message.data);
+    });
+</script>
+</body>
+</html>
