@@ -1,0 +1,218 @@
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;800&display=swap" rel="stylesheet">
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+
+    <style>
+        :root {
+            --accent: #ff3860;
+            --accent-soft: rgba(255, 56, 96, 0.45);
+            --beat-duration: 1s;
+        }
+
+        html, body {
+            margin: 0;
+            background: transparent;
+            overflow: hidden;
+            font-family: "Manrope", system-ui, sans-serif;
+            color: #fff;
+            user-select: none;
+        }
+
+        body { padding: 20px 0 0 20px; }
+
+        #wrap {
+            width: 220px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        #row {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 2px;
+        }
+
+        @keyframes beat {
+            0%, 100% { transform: scale(0.85); }
+            20%      { transform: scale(1.15); }
+            40%      { transform: scale(0.95); }
+            60%      { transform: scale(1.05); }
+        }
+
+        #heart {
+            width: 90px;
+            height: 90px;
+            flex-shrink: 0;
+            color: #ff3860;
+            filter: drop-shadow(0 0 12px rgba(255, 56, 96, 0.55));
+            animation: beat var(--beat-duration) ease-in-out infinite;
+            transform-origin: 50% 50%;
+        }
+
+        #bpm {
+            font-weight: 800;
+            font-size: 56px;
+            line-height: 1;
+            letter-spacing: -2.5px;
+            font-variant-numeric: tabular-nums;
+            text-shadow: 0 0 14px var(--accent-soft);
+            color: var(--accent);
+        }
+
+        #graph {
+            width: 160px;
+            height: 32px;
+            display: block;
+        }
+
+        #graph polyline {
+            fill: none;
+            stroke: #ff3860;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            filter: drop-shadow(0 0 4px rgba(255, 56, 96, 0.55));
+        }
+    </style>
+</head>
+
+<body>
+    <div id="wrap">
+        <div id="row">
+            <svg id="heart" viewBox="0 0 32 32">
+                <path fill="currentColor"
+                      d="M16 28 C 6 20, 2 14, 4 9 C 6 4, 12 4, 16 9 C 20 4, 26 4, 28 9 C 30 14, 26 20, 16 28 Z"/>
+            </svg>
+            <div id="bpm">--</div>
+        </div>
+        <svg id="graph" viewBox="0 0 160 32" preserveAspectRatio="none">
+            <polyline id="line" points=""/>
+        </svg>
+    </div>
+
+<script>
+    const ABLY_KEY = "ZlZEQw.AZIzNg:yRHxSCcPr550723xX-K1Nltmp2vLLJX4gWHz_kb_TIc";
+    const ABLY_CHANNEL = "heart";
+    const ABLY_EVENT = "beat";
+
+    const HISTORY_MAX = 40;
+    const RATE_MIN = 40;
+    const RATE_MAX = 200;
+    const FREQ_UPDATE_MAX_MS = 15000;
+
+    const GRAPH_W = 160;
+    const GRAPH_H = 32;
+
+    const $bpm = $("#bpm");
+    const line = document.getElementById("line");
+    const root = document.documentElement;
+
+    const history = [];
+    let latestBpm = 0;
+    let appliedBpm = 0;
+    let lastFreqApply = 0;
+
+    function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+    function zoneColor(r) {
+        const t = clamp((r - 60) / (140 - 60), 0, 1);
+        const hue = 120 * (1 - t);
+        return {
+            solid: `hsl(${hue.toFixed(0)}, 80%, 55%)`,
+            soft:  `hsla(${hue.toFixed(0)}, 80%, 55%, 0.45)`
+        };
+    }
+
+    function applyFrequency(rate) {
+        appliedBpm = rate;
+        lastFreqApply = Date.now();
+        if (rate <= 0) {
+            root.style.setProperty("--beat-duration", "1.4s");
+            return;
+        }
+        const dur = clamp(60 / rate, 0.3, 1.4);
+        root.style.setProperty("--beat-duration", dur.toFixed(3) + "s");
+    }
+
+    function maybeApplyFrequency(rate, force) {
+        const now = Date.now();
+        if (force || rate !== appliedBpm) {
+            if (force || (now - lastFreqApply) >= FREQ_UPDATE_MAX_MS) {
+                applyFrequency(rate);
+            }
+        }
+    }
+
+    function renderNumber(rate) {
+        if (rate <= 0) {
+            $bpm.text("--");
+            root.style.setProperty("--accent", "#7a7693");
+            root.style.setProperty("--accent-soft", "rgba(122,118,147,0.4)");
+            return;
+        }
+        $bpm.text(rate);
+        const c = zoneColor(rate);
+        root.style.setProperty("--accent", c.solid);
+        root.style.setProperty("--accent-soft", c.soft);
+    }
+
+    function renderGraph() {
+        if (history.length < 2) { line.setAttribute("points", ""); return; }
+        const step = GRAPH_W / (HISTORY_MAX - 1);
+        const startIdx = HISTORY_MAX - history.length;
+        const pts = history.map((bpm, i) => {
+            const x = (startIdx + i) * step;
+            const t = clamp((bpm - RATE_MIN) / (RATE_MAX - RATE_MIN), 0, 1);
+            const y = GRAPH_H - 2 - t * (GRAPH_H - 4);
+            return x.toFixed(1) + "," + y.toFixed(1);
+        }).join(" ");
+        line.setAttribute("points", pts);
+    }
+
+    function pushHistory(rate) {
+        history.push(rate);
+        if (history.length > HISTORY_MAX) history.shift();
+        renderGraph();
+    }
+
+    function onSocket(data) {
+        const rate = parseInt(data);
+        if (isNaN(rate) || rate <= 0) {
+            latestBpm = 0;
+            renderNumber(0);
+            applyFrequency(0);
+            return;
+        }
+        latestBpm = rate;
+        renderNumber(rate);
+        pushHistory(rate);
+        if (appliedBpm === 0) applyFrequency(rate);
+        else maybeApplyFrequency(rate, false);
+    }
+
+    // safety: guarantee freq matches latest socket value within FREQ_UPDATE_MAX_MS
+    setInterval(() => {
+        if (latestBpm > 0 && latestBpm !== appliedBpm) {
+            applyFrequency(latestBpm);
+        }
+    }, FREQ_UPDATE_MAX_MS);
+
+    renderNumber(0);
+    applyFrequency(0);
+
+    const ably = new Ably.Realtime(ABLY_KEY);
+    const channel = ably.channels.get(ABLY_CHANNEL);
+    channel.subscribe(ABLY_EVENT, function (message) {
+        onSocket(message.data);
+    });
+</script>
+</body>
+</html>
